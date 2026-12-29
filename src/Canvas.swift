@@ -6,6 +6,7 @@ final class Canvas: NSView, NSTextFieldDelegate {
     var tool: Kind = .select { didSet { commitText(); if tool != .select { selected = nil }; onState?() } }
     var selected: UUID? { didSet { needsDisplay = true; onState?() } }
     var onState: (() -> Void)?
+    var onZoom: ((CGFloat) -> Void)?
     var onPick: ((CGPoint) -> Bool)?            // 校正價格時攔截點擊；回傳 true 表示已處理
     private var drag: (shape: Shape, handle: Int?, from: CGPoint, isNew: Bool)?
     private(set) var poly: Shape?               // 逐點畫到一半的箭頭，結束後才放進 doc
@@ -44,6 +45,13 @@ final class Canvas: NSView, NSTextFieldDelegate {
         let hadField = field != nil
         window?.makeFirstResponder(self)
         begin(toImage(convert(e.locationInWindow, from: nil)), double: e.clickCount == 2, hadField: hadField, shift: e.modifierFlags.contains(.shift))
+        // 沒有標題列：選取工具拖圖上空白處＝移動視窗
+        if tool == .select, drag == nil, selected == nil, onPick == nil, !hadField { window?.performDrag(with: e) }
+    }
+    override func scrollWheel(with e: NSEvent) {
+        guard field == nil, drag == nil else { return }
+        let d = e.hasPreciseScrollingDeltas ? e.scrollingDeltaY / 200 : e.scrollingDeltaY / 20
+        if d != 0 { onZoom?(max(-0.3, min(0.3, d))) }
     }
     override func mouseDragged(with e: NSEvent) { move(toImage(convert(e.locationInWindow, from: nil)), shift: e.modifierFlags.contains(.shift)) }
     override func mouseUp(with e: NSEvent) { end() }
@@ -93,7 +101,7 @@ final class Canvas: NSView, NSTextFieldDelegate {
         if tool == .select { selected = nil; return }
         if tool == .text { askText(at: p) { [weak self] t in self?.addText(t, at: p) }; return }
         doc.checkpoint()
-        var s = Shape(kind: tool, pts: tool.isLevel || tool == .brush ? [p] : [p, p])
+        var s = Shape(kind: tool, pts: tool.isLevel || tool == .brush ? [p] : [p, p]); s.style = Styles[tool]
         if tool == .channel { s.pts.append(p) }
         doc.set(doc.shapes + [s])
         drag = (s, nil, p, true)
@@ -137,7 +145,7 @@ final class Canvas: NSView, NSTextFieldDelegate {
             }
             if bad {
                 doc.set(doc.shapes.filter { $0.id != s.id })
-                if s.kind == .arrow { poly = Shape(kind: .arrow, pts: [s.pts[0]]); tip = nil }      // 只點一下＝開始逐點畫
+                if s.kind == .arrow { poly = Shape(kind: .arrow, pts: [s.pts[0]], style: s.style); tip = nil }      // 只點一下＝開始逐點畫
             } else { selected = s.id }
         }
         doc.dropCheckpointIfUnchanged()
@@ -171,7 +179,7 @@ final class Canvas: NSView, NSTextFieldDelegate {
         }
         else if e.keyCode == 51 || e.keyCode == 117 { deleteSelected() }
         else if e.keyCode == 53 {           // 一層一層退：取消選取 → 放下工具 → 關閉視窗
-            if selected != nil { selected = nil } else if tool != .select { tool = .select } else { window?.performClose(nil) }
+            if selected != nil { selected = nil } else if tool != .select { tool = .select } else { window?.close() }
         }
         else { super.keyDown(with: e) }
     }
@@ -183,9 +191,19 @@ final class Canvas: NSView, NSTextFieldDelegate {
         guard var s = doc.shapes.first(where: { $0.id == selected }) else { return }
         doc.checkpoint(); f(&s); doc.update(s); doc.dropCheckpointIfUnchanged(); onState?()
     }
+    /// 顏色與線條要套用的對象：選取的圖形，沒有選取就是目前的工具。
+    var styleKind: Kind { doc.shapes.first { $0.id == selected }?.kind ?? tool }
+    var style: Style { poly?.look ?? doc.shapes.first { $0.id == selected }?.look ?? Styles[tool] }
+    /// 改選取的圖形，並記成這個工具之後的預設。
+    func setStyle(_ f: (inout Style) -> Void) {
+        let k = styleKind; guard k.hasColor else { return }
+        var s = style; f(&s); Styles[k] = s
+        if poly != nil { poly?.style = s; needsDisplay = true } else { edit { $0.style = s } }
+        onState?()
+    }
     func addText(_ t: String, at p: CGPoint) {
         guard !t.isEmpty else { return }
-        var s = Shape(kind: .text, pts: [p]); s.text = t
+        var s = Shape(kind: .text, pts: [p]); s.text = t; s.style = Styles[.text]
         doc.checkpoint(); doc.set(doc.shapes + [s])
     }
     private func editText(_ s: Shape) {

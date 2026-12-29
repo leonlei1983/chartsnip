@@ -16,11 +16,26 @@ import AppKit
 
     static func main() {
         _ = NSApplication.shared; NSApp.setActivationPolicy(.prohibited); NSApp.finishLaunching()
+        UserDefaults.standard.removeObject(forKey: Styles.key)      // 上一輪選的顏色不能影響這一輪
         let img = loadImage(URL(fileURLWithPath: CommandLine.arguments[1]))!, out = CommandLine.arguments[2]
         let doc = Document(image: img, scale: 1), ed = Editor(doc, near: nil), c = ed.canvas
         let root = ed.window!.contentView!
         root.layoutSubtreeIfNeeded()
-        check(near(c.zoom, 1, 0.02), "一般大小不縮放（\(c.zoom)）")
+        check(near(c.zoom, 1, 0.001), "一般大小不縮放（\(c.zoom)）")
+        check(!ed.window!.styleMask.contains(.titled) && ed.window!.canBecomeKey, "無框，但可以打字")
+        // 截圖位置在螢幕中間時，圖留在原位、工具列在下面；靠近邊緣時整組都要在螢幕內
+        let vis = NSScreen.main!.visibleFrame, isz = CGSize(width: img.width, height: img.height)
+        func bar(_ e: Editor) -> NSView { e.window!.contentView!.subviews.first { $0 is BarView }! }
+        let mid = CGRect(origin: CGPoint(x: vis.minX + 40, y: vis.maxY - isz.height - 40), size: isz), e2 = Editor(Document(image: img, scale: 1), near: mid)
+        check(e2.imageFrame == mid, "圖留在截圖的位置"); check(bar(e2).frame.maxY < e2.canvas.frame.minY, "工具列在圖下面")
+        e2.zoom(by: -0.2); check(near(e2.canvas.zoom, 0.8, 0.01) && near(e2.imageFrame.maxY, mid.maxY, 0.6) && near(e2.imageFrame.minX, mid.minX, 0.6), "滾輪縮放，左上角不動")
+        let pf = Pin(e2.doc, img, e2.imageFrame); check(near(pf.frame.width, e2.imageFrame.width, 1) && near(pf.frame.maxY, e2.imageFrame.maxY, 1), "釘住時大小位置不變")
+        for _ in 0..<30 { e2.zoom(by: 0.3) }; check(vis.insetBy(dx: -1, dy: -1).contains(e2.window!.frame), "放到最大仍在螢幕內")
+        for o in [CGPoint(x: vis.maxX - 100, y: vis.minY), CGPoint(x: vis.minX - 50, y: vis.maxY - 50)] {
+            let e = Editor(Document(image: img, scale: 1), near: CGRect(origin: o, size: isz)); check(vis.insetBy(dx: -1, dy: -1).contains(e.window!.frame), "截圖在螢幕邊緣時，工具列仍在螢幕內")
+        }
+        let small = Editor(Document(image: img.cropping(to: CGRect(x: 0, y: 0, width: 120, height: 60))!, scale: 1), near: nil)
+        check(small.canvas.frame.size == CGSize(width: 120, height: 60), "小圖不被撐大"); shot(small.window!.contentView!, out + "/11-small.png")
         pump(40) { !doc.axes.isEmpty }
         check(doc.axes.first?.count == 5, "自動讀到 5 個刻度")
         func press(_ t: String) { buttons(root).first { $0.title == t }!.performClick(nil) }
@@ -57,6 +72,37 @@ import AppKit
         check((490..<499).allSatisfy { near(mz.colorAt(x: $0, y: 114)!.redComponent, mz.colorAt(x: 490, y: 114)!.redComponent, 0.02) } && (500..<590).contains { !near(mz.colorAt(x: $0, y: 145)!.redComponent, NSBitmapImageRep(cgImage: img).colorAt(x: $0, y: 145)!.redComponent, 0.1) }, "馬賽克有蓋掉原圖")
         c.addText("這裡量縮止跌", at: P(90, 60)); shot(root, out + "/5-notes.png")
 
+        // 顏色、粗細、線條樣式
+        while doc.canUndo { press("復原") }
+        func pick(_ tip: String, _ t: String) { let p = buttons(root).first { $0.toolTip == tip } as! NSPopUpButton; p.selectItem(withTitle: t); p.sendAction(p.action, to: p.target) }
+        func px(_ x: Int, _ y: Int) -> NSColor { NSBitmapImageRep(cgImage: Renderer(doc: doc).flatten()!).colorAt(x: x, y: y)! }
+        /// 一條橫線上有幾段是這個線色（白）
+        func runs(_ y: Int) -> Int {
+            let r = NSBitmapImageRep(cgImage: Renderer(doc: doc).flatten()!)
+            let on = (200..<500).map { r.colorAt(x: $0, y: y)!.redComponent > 0.9 && r.colorAt(x: $0, y: y)!.blueComponent > 0.9 }
+            return zip(on, on.dropFirst()).filter { !$0 && $1 }.count + (on[0] ? 1 : 0)
+        }
+        drag(.resistance, P(300, 90), P(300, 90)); press("白"); pick("粗細", "6")
+        check(doc.shapes.last!.look == Style(color: 0xFFFFFF, width: 6) && px(400, 92).blueComponent > 0.9, "改選取線的顏色與粗細")
+        check(runs(90) == 1, "實線是一整條")
+        for d in ["虛線", "點線", "點虛線"] { pick("線條樣式", d); check(runs(90) > 8, "\(d)有間隔（\(runs(90)) 段）") }
+        press("復原"); check(doc.shapes.last!.look.dash == .dot, "樣式改動可以復原")
+        drag(.resistance, P(300, 140), P(300, 140)); check(doc.shapes.last!.look == Style(color: 0xFFFFFF, width: 6, dash: .dashdot), "同一種工具沿用上次的樣式")
+        drag(.support, P(300, 260), P(300, 260)); check(doc.shapes.last!.look == .base(.support), "壓力改了不影響支撐")
+        pick("線條樣式", "虛線"); pick("粗細", "1.5"); press("黃")
+        c.selected = nil; c.tool = .arrow; press("藍"); pick("粗細", "4"); pick("線條樣式", "點線")
+        [P(60, 290), P(150, 180), P(200, 230), P(280, 160)].forEach { c.begin($0); c.end() }; press("紫"); c.finishPoly()
+        check(doc.shapes.last!.pts.count == 4 && doc.shapes.last!.look == Style(color: 0xB87AFF, width: 4, dash: .dot), "折線箭頭畫到一半也能換顏色")
+        drag(.rect, P(330, 170), P(420, 230)); press("綠"); pick("線條樣式", "點虛線")
+        drag(.adam, P(450, 230), P(520, 200)); press("橘"); pick("線條樣式", "點線")
+        c.tool = .text; press("黑"); c.addText("黑字", at: P(120, 60))
+        check(doc.shapes.last!.look.color == 0x111111, "文字可以換顏色")
+        func on(_ tip: String) -> Bool { buttons(root).first { $0.toolTip == tip }!.isEnabled }
+        check(on("黑") && !on("粗細") && !on("線條樣式"), "文字只能換顏色")
+        c.tool = .mosaic; check(!on("黑") && !on("粗細"), "馬賽克不能選顏色")
+        c.tool = .resistance; shot(root, out + "/10-styles.png")
+        UserDefaults.standard.removeObject(forKey: Styles.key)
+
         // 折線箭頭：用真的滑鼠、鍵盤事件走一遍
         while doc.canUndo { press("復原") }
         func ev(_ t: NSEvent.EventType, _ p: CGPoint) -> NSEvent {
@@ -83,17 +129,19 @@ import AppKit
         check(Overlay.grabEsc(), "Esc 可註冊成取消鍵"); Overlay.releaseEsc()
 
         let bs = buttons(root).filter { !$0.isHidden }.map { ($0.title, $0.convert($0.bounds, to: root)) }
-        check(bs.count >= 22 && bs.allSatisfy { root.bounds.contains($0.1) }, "工具列按鈕都在視窗內")
+        check(bs.count >= 33 && bs.allSatisfy { root.bounds.contains($0.1) }, "工具列按鈕都在視窗內")
         check(!bs.indices.contains { i in bs.indices.contains { $0 > i && bs[i].1.insetBy(dx: 1, dy: 1).intersects(bs[$0].1.insetBy(dx: 1, dy: 1)) } }, "工具列按鈕沒有重疊")
         if CommandLine.arguments.count > 3 {        // 真的顯示一下，讓外部拍下實際外觀
-            NSApp.setActivationPolicy(.accessory); ed.window!.orderFrontRegardless(); pump(0.5)
+            NSApp.setActivationPolicy(.accessory); ed.window!.orderFrontRegardless(); pump(3)       // 等提示文字消失再拍
             // 拍自己的視窗不需要螢幕錄製權限；新 SDK 移除了宣告，所以動態載入
             typealias F = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
             if let f = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage"),
                let i = unsafeBitCast(f, to: F.self)(.null, 8, UInt32(ed.window!.windowNumber), 1)?.takeRetainedValue() {
                 try? pngData(i, scale: 1)?.write(to: URL(fileURLWithPath: out + "/0-window.png"))
             } else { print("拍不到視窗") }
-            ed.window!.orderOut(nil)
+            ed.window!.makeKey(); c.selected = nil; c.tool = .select; let vis0 = ed.window!.isVisible
+            Editor.open.append(ed); c.keyDown(with: key(53)); check(vis0 && !ed.window!.isVisible && !Editor.open.contains { $0 === ed }, "Esc 關得掉無框視窗")
+            doc.onChange = { [weak ed] in ed?.canvas.needsDisplay = true; ed?.refresh() }
             // 框選層：Esc 要關得掉
             let sc = NSScreen.main!, px = CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!.makeImage()!
             Overlay.show([Shot(screen: sc, image: px, scale: 1)], []); Overlay.active.forEach { $0.alphaValue = 0.01 }; pump(0.2)

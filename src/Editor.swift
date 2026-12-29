@@ -1,10 +1,11 @@
-// 標註視窗：上面畫布、下面工具列；另有存檔、複製與辨識結果視窗。
+// 標註視窗：無框，圖在上、工具列在下；另有存檔、複製與辨識結果視窗。
 import AppKit
 import UniformTypeIdentifiers
 
 final class Editor: NSWindowController, NSWindowDelegate {
     static var open: [Editor] = []
     let doc: Document, canvas: Canvas
+    private let bar = BarView()
     private var tools: [Kind: NSButton] = [:]
     private let status = NSTextField(labelWithString: "")
     private var bUndo: NSButton!, bRedo: NSButton!, bDelete: NSButton!
@@ -12,6 +13,7 @@ final class Editor: NSWindowController, NSWindowDelegate {
     private var picks: [(x: CGFloat, y: Double, v: Double)]?
     private var notice: String?
     private var bTop: NSButton!
+    private var swatches: [(hex: Int, b: NSButton)] = [], bWidth: NSPopUpButton!, bDash: NSPopUpButton!, styleRow: NSStackView!
     private static var onTop: Bool {
         get { UserDefaults.standard.object(forKey: "onTop") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "onTop") }
@@ -24,11 +26,13 @@ final class Editor: NSWindowController, NSWindowDelegate {
     }
     init(_ d: Document, near: CGRect?) {
         doc = d; canvas = Canvas(doc: d)
-        let w = NSWindow(contentRect: .zero, styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        let w = EditorWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
         super.init(window: w)
         w.title = "標註"; w.delegate = self; w.isReleasedWhenClosed = false; w.appearance = NSAppearance(named: .darkAqua)
+        w.isOpaque = false; w.backgroundColor = .clear; w.hasShadow = true
         w.collectionBehavior = [.fullScreenAuxiliary]       // 看盤軟體全螢幕時也能疊在上面
-        build(near); applyTop()
+        build(near); applyTop(); w.makeFirstResponder(canvas)
+        canvas.onZoom = { [weak self] d in self?.zoom(by: d) }
         canvas.onState = { [weak self] in self?.refresh() }
         doc.onChange = { [weak self] in self?.canvas.needsDisplay = true; self?.refresh() }
         if doc.axes.isEmpty { readAxis() }
@@ -47,6 +51,26 @@ final class Editor: NSWindowController, NSWindowDelegate {
     private func row(_ v: [NSView]) -> NSStackView { let s = NSStackView(views: v); s.spacing = 5; s.orientation = .horizontal; return s }
     private func gap() -> NSView { let v = NSView(); v.widthAnchor.constraint(equalToConstant: 8).isActive = true; return v }
 
+    private func popup(_ items: [(String, Style)], _ tip: String) -> NSPopUpButton {
+        let p = NSPopUpButton(); p.refusesFirstResponder = true; p.toolTip = tip; p.target = self; p.action = #selector(lineChanged(_:))
+        for (t, st) in items {
+            p.addItem(withTitle: t)
+            let i = NSImage(size: NSSize(width: 44, height: 12), flipped: false) { r in
+                let l = NSBezierPath(); l.move(to: CGPoint(x: 4, y: r.midY)); l.line(to: CGPoint(x: r.maxX - 4, y: r.midY))
+                st.apply(l, 1); NSColor.black.setStroke(); l.stroke(); return true
+            }
+            i.isTemplate = true; p.lastItem?.image = i         // 樣板圖：反白、停用時由系統換色
+        }
+        return p
+    }
+    private static func swatch(_ hex: Int, on: Bool) -> NSImage {
+        NSImage(size: NSSize(width: 24, height: 24), flipped: false) { r in
+            NSColor(hex: hex).setFill(); NSBezierPath(ovalIn: r.insetBy(dx: 5, dy: 5)).fill()
+            let o = NSBezierPath(ovalIn: r.insetBy(dx: on ? 2 : 5, dy: on ? 2 : 5)); o.lineWidth = on ? 2 : 1
+            (on ? NSColor.white : NSColor(white: 1, alpha: 0.35)).setStroke(); o.stroke(); return true
+        }
+    }
+
     private func build(_ near: CGRect?) {
         var r1: [NSView] = []
         for k in Kind.allCases {
@@ -55,13 +79,24 @@ final class Editor: NSWindowController, NSWindowDelegate {
             if k == .rect { r1.append(gap()) }
             r1.append(b)
         }
+        // 顏色與線條：改選取的圖形，沒有選取就改目前工具
+        for c in Style.colors {
+            let b = button(c.name, #selector(pickColor(_:)))
+            b.isBordered = false; b.imagePosition = .imageOnly; b.toolTip = c.name; b.tag = c.hex
+            b.image = Editor.swatch(c.hex, on: false)
+            b.widthAnchor.constraint(equalToConstant: 24).isActive = true; b.heightAnchor.constraint(equalToConstant: 24).isActive = true
+            swatches.append((c.hex, b))
+        }
+        bWidth = popup(Style.widths.map { (String(format: "%g", $0), Style(color: 0xFFFFFF, width: $0)) }, "粗細")
+        bDash = popup(Dash.allCases.map { ($0.title, Style(color: 0xFFFFFF, width: 2, dash: $0)) }, "線條樣式")
+        styleRow = row([NSTextField(labelWithString: "顏色")] + swatches.map { $0.b } + [gap(), NSTextField(labelWithString: "粗細"), bWidth, gap(), NSTextField(labelWithString: "樣式"), bDash])
         bUndo = key(button("復原", #selector(undo)), "z")
         bRedo = key(button("重做", #selector(redo)), "z", [.command, .shift])
         bDelete = button("刪除", #selector(remove))
         bTop = button("置頂", #selector(toggleTop), toggle: true); bTop.toolTip = "視窗保持在其他程式上面"
         let r2: [NSView] = [bUndo, bRedo, bDelete, gap(), button("重讀刻度", #selector(reread)), button("手動校正", #selector(calibrate)), gap(),
                             button("辨識文字", #selector(ocr)), bTop, button("釘住", #selector(pin)),
-                            key(button("複製", #selector(copyImage)), "c"), key(button("存檔", #selector(saveImage)), "s")]
+                            key(button("複製", #selector(copyImage)), "c"), key(button("存檔", #selector(saveImage)), "s"), key(button("關閉", #selector(closeEditor)), "w")]
         bUp = button("往上翻", #selector(adamChanged), toggle: true); bDown = button("往下翻", #selector(adamChanged), toggle: true)
         bMirror = button("走勢一起翻", #selector(adamChanged), toggle: true)
         bTimes = NSPopUpButton(); bTimes.addItems(withTitles: ["1 倍", "2 倍", "3 倍"]); bTimes.target = self; bTimes.action = #selector(adamChanged)
@@ -80,35 +115,68 @@ final class Editor: NSWindowController, NSWindowDelegate {
         adamRow.leadingAnchor.constraint(greaterThanOrEqualTo: status.trailingAnchor, constant: 12).isActive = true
         adamRow.trailingAnchor.constraint(equalTo: last.trailingAnchor).isActive = true
 
-        let bar = NSStackView(views: [row(r1), row(r2), last])
-        bar.orientation = .vertical; bar.alignment = .leading; bar.spacing = 7
-        bar.edgeInsets = NSEdgeInsets(top: 9, left: 12, bottom: 9, right: 12)
-        last.widthAnchor.constraint(equalTo: bar.widthAnchor, constant: -24).isActive = true
-        let root = NSView()
-        for v in [canvas, bar] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; root.addSubview(v) }
+        let rows = NSStackView(views: [row(r1), styleRow, row(r2), last])
+        rows.orientation = .vertical; rows.alignment = .leading; rows.spacing = 7
+        rows.edgeInsets = NSEdgeInsets(top: 9, left: 12, bottom: 7, right: 12)
+        last.widthAnchor.constraint(equalTo: rows.widthAnchor, constant: -24).isActive = true
+        rows.translatesAutoresizingMaskIntoConstraints = false; bar.addSubview(rows)
         NSLayoutConstraint.activate([
-            canvas.topAnchor.constraint(equalTo: root.topAnchor), canvas.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            canvas.trailingAnchor.constraint(equalTo: root.trailingAnchor), canvas.bottomAnchor.constraint(equalTo: bar.topAnchor),
-            bar.leadingAnchor.constraint(equalTo: root.leadingAnchor), bar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            bar.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            rows.topAnchor.constraint(equalTo: bar.topAnchor), rows.leadingAnchor.constraint(equalTo: bar.leadingAnchor),
+            rows.trailingAnchor.constraint(equalTo: bar.trailingAnchor),
         ])
-        bar.setContentHuggingPriority(.required, for: .vertical)
-        guard let w = window else { return }
-        let b = CGSize(width: max(r1.reduce(24) { $0 + $1.fittingSize.width + 5 }, 860), height: 112)
-        w.contentView = root
-        let scr = (NSScreen.screens.first { $0.frame.intersects(near ?? .null) } ?? NSScreen.main)?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
-        let img = CGSize(width: doc.size.width / doc.scale, height: doc.size.height / doc.scale)
-        let k = min(1, scr.width * 0.96 / img.width, (scr.height * 0.95 - b.height - 30) / img.height)
-        w.contentMinSize = CGSize(width: b.width, height: b.height + 160)
-        w.setContentSize(CGSize(width: max(b.width, img.width * k), height: max(160, img.height * k) + b.height))
-        var o = CGPoint(x: scr.midX - w.frame.width / 2, y: scr.midY - w.frame.height / 2)
-        if let n = near { o = CGPoint(x: n.midX - w.frame.width / 2, y: n.maxY - w.frame.height + 28) }
-        w.setFrameOrigin(CGPoint(x: max(scr.minX, min(o.x, scr.maxX - w.frame.width)), y: max(scr.minY, min(o.y, scr.maxY - w.frame.height))))
+        bar.toolTip = "拖曳空白處可移動"
+        bar.setFrameSize(CGSize(width: max(720, r1.reduce(24) { $0 + $1.fittingSize.width + 5 }, r2.reduce(24) { $0 + $1.fittingSize.width + 5 }), height: rows.fittingSize.height))
+        canvas.wantsLayer = true; canvas.layer?.borderWidth = 1; canvas.layer?.borderColor = NSColor.line.withAlphaComponent(0.7).cgColor
+        let root = NSView(); root.addSubview(canvas); root.addSubview(bar)
+        window?.contentView = root
+        let scr = Editor.screen(near), img = imageSize
+        var k = near.map { $0.width / img.width } ?? 1
+        if abs(k - 1) < 0.02 { k = 1 }
+        k = min(k, maxZoom(scr))
+        let z = CGSize(width: img.width * k, height: img.height * k)
+        let mid = CGPoint(x: scr.midX - z.width / 2, y: scr.midY - (z.height - bar.frame.height) / 2)
+        place(CGRect(origin: near.map { CGPoint(x: $0.minX, y: $0.maxY - z.height) } ?? mid, size: z))
+    }
+
+    // ---- 版面：圖在上、工具列在下，中間透明。兩塊同一個視窗，一起移動 ----
+    private static let gapY: CGFloat = 8
+    private var imageSize: CGSize { CGSize(width: doc.size.width / doc.scale, height: doc.size.height / doc.scale) }
+    /// 圖在螢幕上的位置。
+    var imageFrame: CGRect { window.map { canvas.frame.offsetBy(dx: $0.frame.minX, dy: $0.frame.minY) } ?? .zero }
+    private static func screen(_ r: CGRect?) -> CGRect {
+        let mid = r.map { CGPoint(x: $0.midX, y: $0.midY) }
+        return (NSScreen.screens.first { s in mid.map { s.frame.contains($0) } ?? false } ?? NSScreen.screens.first { $0.frame.intersects(r ?? .null) } ?? NSScreen.main)?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+    }
+    /// 最多放大到工具列還放得進螢幕。
+    private func maxZoom(_ scr: CGRect) -> CGFloat { min(5, scr.width / imageSize.width, (scr.height - bar.frame.height - Editor.gapY) / imageSize.height) }
+    private func place(_ want: CGRect) {
+        let scr = Editor.screen(want), b = bar.frame.size, under = b.height + Editor.gapY
+        var r = want
+        r.origin.x = max(scr.minX, min(r.minX, scr.maxX - r.width)); r.origin.y = min(max(r.minY, scr.minY + under), scr.maxY - r.height)
+        let bx = max(scr.minX, min(r.minX, scr.maxX - b.width)), x = min(r.minX, bx)
+        window?.setFrame(CGRect(x: x, y: r.minY - under, width: max(r.maxX, bx + b.width) - x, height: r.height + under), display: false)
+        canvas.frame = CGRect(x: r.minX - x, y: under, width: r.width, height: r.height); bar.setFrameOrigin(CGPoint(x: bx - x, y: 0))
+        canvas.needsDisplay = true; window?.displayIfNeeded(); window?.invalidateShadow()
+    }
+    /// 滾輪縮放，左上角不動。
+    func zoom(by d: CGFloat) {
+        let f = imageFrame, img = imageSize, top = maxZoom(Editor.screen(f)), low = min(top, 1, 80 / min(img.width, img.height))
+        let k = max(low, min(top, f.width / img.width * (1 + d))), z = CGSize(width: img.width * k, height: img.height * k)
+        place(CGRect(x: f.minX, y: f.maxY - z.height, width: z.width, height: z.height))
     }
 
     func refresh() {
         for (k, b) in tools { let on = k == canvas.tool; b.state = on ? .on : .off; b.bezelColor = on ? .controlAccentColor : nil }
         bUndo.isEnabled = doc.canUndo; bRedo.isEnabled = doc.canRedo; bDelete.isEnabled = canvas.selected != nil
+        let k = canvas.styleKind, st = canvas.style
+        for (hex, b) in swatches {
+            let on = k.hasColor && hex == st.color
+            if (b.state == .on) != on { b.state = on ? .on : .off; b.image = Editor.swatch(hex, on: on) }
+            b.isEnabled = k.hasColor
+        }
+        bWidth.isEnabled = k.hasLine; bDash.isEnabled = k.hasLine
+        bWidth.selectItem(at: Style.widths.firstIndex(of: st.width) ?? 2); bDash.selectItem(at: Dash.allCases.firstIndex(of: st.dash) ?? 0)
+        styleRow.toolTip = k.hasColor ? nil : "先選一個畫線工具，或點選圖上的線"
         let s = doc.shapes.first { $0.id == canvas.selected && $0.kind == .adam }
         adamRow.isHidden = s == nil
         if let s { bUp.state = s.up ? .on : .off; bDown.state = s.down ? .on : .off; bMirror.state = s.mirror ? .on : .off; bTimes.selectItem(at: s.times - 1) }
@@ -141,6 +209,11 @@ final class Editor: NSWindowController, NSWindowDelegate {
     }
 
     @objc private func pickTool(_ b: NSButton) { if let k = b.identifier.flatMap({ Kind(rawValue: $0.rawValue) }) { canvas.tool = k } }
+    @objc private func pickColor(_ b: NSButton) { canvas.setStyle { $0.color = b.tag }; refresh() }
+    @objc private func lineChanged(_ p: NSPopUpButton) {
+        let i = p.indexOfSelectedItem
+        canvas.setStyle { if p === bWidth { $0.width = Style.widths[i] } else { $0.dash = Dash.allCases[i] } }
+    }
     @objc private func undo() { canvas.commitText(); canvas.selected = nil; doc.undo() }
     @objc private func redo() { canvas.commitText(); canvas.selected = nil; doc.redo() }
     @objc private func remove() { canvas.deleteSelected() }
@@ -185,7 +258,8 @@ final class Editor: NSWindowController, NSWindowDelegate {
             DispatchQueue.main.async { self?.notice = nil; self?.refresh(); TextPanel.show(t) }
         }
     }
-    @objc private func pin() { canvas.commitText(); Store.save(doc); Pin.show(doc, at: window?.frame); window?.close() }
+    @objc private func pin() { canvas.commitText(); Store.save(doc); Pin.show(doc, at: imageFrame); window?.close() }
+    @objc private func closeEditor() { window?.close() }
     @objc private func copyImage() { canvas.commitText(); Store.save(doc); say(copyToPasteboard(doc) ? "已複製" : "複製失敗") }
     @objc private func saveImage() { canvas.commitText(); Store.save(doc); exportPNG(doc, over: window) { [weak self] t in self?.say(t) } }
 
@@ -195,6 +269,22 @@ final class Editor: NSWindowController, NSWindowDelegate {
         doc.onChange = nil
         Editor.open.removeAll { $0 === self }
     }
+}
+
+/// 無框視窗預設不能打字，要自己打開。
+final class EditorWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+}
+/// 工具列底板：圓角深色，拖曳空白處移動整個視窗。
+final class BarView: NSView {
+    override func draw(_ r: NSRect) {
+        let p = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 10, yRadius: 10)
+        NSColor(white: 0.15, alpha: 1).setFill(); p.fill(); NSColor(white: 1, alpha: 0.14).setStroke(); p.stroke()
+    }
+    override func hitTest(_ p: NSPoint) -> NSView? { super.hitTest(p).map { $0 is NSButton ? $0 : self } }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with e: NSEvent) { window?.performDrag(with: e) }
 }
 
 func copyToPasteboard(_ d: Document) -> Bool {

@@ -42,4 +42,9 @@ func panel(_ x: Double, _ v: [Double]) -> [Mark] { zip(v, [113.8, 154.7, 201.6, 
 many = detectAxes(panel(310, [50265, 43209, 36152, 22040]) + panel(680, [50265, 46128, 41990, 33716]) + panel(1050, [40072, 39370, 38668, 37265]), width: 1104) { _, _ in [106.5, 158.5, 200.5, 242.5, 295.5] }
 check(many.count == 3 && near(axisAt(many, 100)!.price(242.5), 29096, 5) && near(axisAt(many, 500)!.price(242.5), 37853, 5) && near(axisAt(many, 900)!.price(242.5), 37966, 5), "並排三個圖各自計價")
 check(gapText([Shape(kind: .resistance, pts: [CGPoint(x: 100, y: 150)]), Shape(kind: .support, pts: [CGPoint(x: 900, y: 200)])], many) == nil, "不同圖的壓力支撐不互比")
+// 0.2.0 的紀錄沒有 style 欄位，要能打開而且長得一樣
+let old = #"[{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","kind":"support","pts":[[10,20]],"text":"","up":true,"down":false,"times":1,"mirror":false}]"#
+let back = try? JSONDecoder().decode([Shape].self, from: Data(old.utf8))
+check(back?.first?.style == nil && back?.first?.look == .base(.support), "舊紀錄可以打開，沿用原本樣子")
+check(Kind.allCases.allSatisfy { k in Style.colors.contains { $0.hex == Style.base(k).color } && Style.widths.contains(Style.base(k).width) }, "各工具的預設都在選單裡")
 print("Tests: \(good) passed, \(bad) failed"); exit(bad == 0 ? 0 : 1)

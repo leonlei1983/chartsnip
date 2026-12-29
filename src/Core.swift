@@ -19,6 +19,50 @@ enum Kind: String, Codable, CaseIterable {
         }
     }
     var isLevel: Bool { self == .resistance || self == .support }
+    var hasColor: Bool { self != .select && self != .mosaic }
+    var hasLine: Bool { hasColor && self != .text }
+}
+
+enum Dash: String, Codable, CaseIterable {
+    case solid, dash, dot, dashdot
+    var title: String {
+        switch self {
+        case .solid: return "實線"
+        case .dash: return "虛線"
+        case .dot: return "點線"
+        case .dashdot: return "點虛線"
+        }
+    }
+    var round: Bool { self != .dash }
+    /// 畫一段、空一段的長度（點）。圓頭會往兩端各多出半個線寬，所以空隙要跟著線寬放大。
+    func pattern(_ w: CGFloat) -> [CGFloat] {
+        let gap = max(4, w * 2.2)
+        switch self {
+        case .solid: return []
+        case .dash: return [max(6, w * 3), max(4, w * 2)]
+        case .dot: return [0, gap]
+        case .dashdot: return [max(7, w * 3), gap, 0, gap]
+        }
+    }
+}
+
+/// 線的外觀。width 單位是點，color 是 0xRRGGBB。
+struct Style: Codable, Equatable {
+    var color: Int, width: CGFloat, dash = Dash.solid
+    static let colors: [(name: String, hex: Int)] = [("紅", 0xFF5E57), ("橘", 0xF5A624), ("黃", 0xFFE14D), ("綠", 0x2EBF70), ("藍", 0x4D9EFF), ("紫", 0xB87AFF), ("白", 0xFFFFFF), ("黑", 0x111111)]
+    static let widths: [CGFloat] = [1, 1.5, 2, 2.5, 3, 4, 6]
+    /// 每種工具原本的樣子。
+    static func base(_ k: Kind) -> Style {
+        switch k {
+        case .resistance: return Style(color: 0xFF5E57, width: 2)
+        case .support: return Style(color: 0x2EBF70, width: 2)
+        case .channel: return Style(color: 0x4D9EFF, width: 2)
+        case .adam: return Style(color: 0xB87AFF, width: 2)
+        default: return Style(color: 0xF5A624, width: 2.5)
+        }
+    }
+    /// 亮度 0～1，用來決定上面的字要黑還是白。
+    var luma: Double { (0.299 * Double(color >> 16 & 255) + 0.587 * Double(color >> 8 & 255) + 0.114 * Double(color & 255)) / 255 }
 }
 
 /// 座標一律是圖片像素，左上角為原點。
@@ -30,6 +74,8 @@ struct Shape: Codable, Identifiable, Equatable {
     var up = true, down = false      // 翻亞當方向
     var times = 1                    // 翻幾倍
     var mirror = false               // 是否把走勢圖也翻過去
+    var style: Style?                // 舊紀錄沒有這欄，沿用工具原本的樣子
+    var look: Style { style ?? .base(kind) }
     var box: CGRect {
         guard let a = pts.first, let b = pts.dropFirst().first else { return .zero }
         return CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))

@@ -19,7 +19,7 @@ final class Pin: NSPanel {
     init(_ d: Document, _ i: CGImage, _ f: CGRect?) {
         doc = d; base = CGSize(width: d.size.width / d.scale, height: d.size.height / d.scale)
         let scr = (NSScreen.screens.first { $0.frame.intersects(f ?? .null) } ?? NSScreen.main)?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
-        let k = min(1, scr.width * 0.8 / base.width, scr.height * 0.8 / base.height)
+        let bw = base.width, k = f.map { $0.width / bw } ?? min(1, scr.width * 0.8 / base.width, scr.height * 0.8 / base.height)     // 從標註視窗釘住時大小位置不變
         let s = CGSize(width: base.width * k, height: base.height * k)
         let o = f.map { CGPoint(x: $0.midX - s.width / 2, y: $0.maxY - s.height) } ?? CGPoint(x: scr.midX - s.width / 2, y: scr.midY - s.height / 2)
         super.init(contentRect: CGRect(origin: o, size: s), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)

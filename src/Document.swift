@@ -36,6 +36,18 @@ final class Document {
     func redo() { if let f = future.popLast() { past.append(shapes); set(f) } }
 }
 
+/// 每種工具上次選的顏色與線條，下次畫沿用。
+enum Styles {
+    static let key = "styles"
+    static subscript(_ k: Kind) -> Style {
+        get { UserDefaults.standard.dictionary(forKey: key)?[k.rawValue].flatMap { $0 as? Data }.flatMap { try? JSONDecoder().decode(Style.self, from: $0) } ?? .base(k) }
+        set {
+            var d = UserDefaults.standard.dictionary(forKey: key) ?? [:]
+            d[k.rawValue] = try? JSONEncoder().encode(newValue); UserDefaults.standard.set(d, forKey: key)
+        }
+    }
+}
+
 /// 本機紀錄：每張一個資料夾（原圖＋可再編輯的圖形），只留最近 50 張。
 enum Store {
     static let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("ChartSnip/History")
