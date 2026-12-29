@@ -10,6 +10,7 @@ final class Editor: NSWindowController, NSWindowDelegate {
     private let status = NSTextField(labelWithString: "")
     private var bUndo: NSButton!, bRedo: NSButton!, bDelete: NSButton!
     private var bUp: NSButton!, bDown: NSButton!, bMirror: NSButton!, bTimes: NSPopUpButton!, adamRow: NSStackView!
+    private var adamGap: NSLayoutConstraint!        // 翻亞當選項出現時才讓提示文字縮短
     private var picks: [(x: CGFloat, y: Double, v: Double)]?
     private var notice: String?
     private var bTop: NSButton!
@@ -112,7 +113,8 @@ final class Editor: NSWindowController, NSWindowDelegate {
         }
         last.heightAnchor.constraint(equalToConstant: 26).isActive = true
         status.leadingAnchor.constraint(equalTo: last.leadingAnchor).isActive = true
-        adamRow.leadingAnchor.constraint(greaterThanOrEqualTo: status.trailingAnchor, constant: 12).isActive = true
+        status.trailingAnchor.constraint(lessThanOrEqualTo: last.trailingAnchor).isActive = true
+        adamGap = adamRow.leadingAnchor.constraint(greaterThanOrEqualTo: status.trailingAnchor, constant: 12)
         adamRow.trailingAnchor.constraint(equalTo: last.trailingAnchor).isActive = true
 
         let rows = NSStackView(views: [row(r1), styleRow, row(r2), last])
@@ -178,7 +180,7 @@ final class Editor: NSWindowController, NSWindowDelegate {
         bWidth.selectItem(at: Style.widths.firstIndex(of: st.width) ?? 2); bDash.selectItem(at: Dash.allCases.firstIndex(of: st.dash) ?? 0)
         styleRow.toolTip = k.hasColor ? nil : "先選一個畫線工具，或點選圖上的線"
         let s = doc.shapes.first { $0.id == canvas.selected && $0.kind == .adam }
-        adamRow.isHidden = s == nil
+        adamRow.isHidden = s == nil; adamGap.isActive = s != nil
         if let s { bUp.state = s.up ? .on : .off; bDown.state = s.down ? .on : .off; bMirror.state = s.mirror ? .on : .off; bTimes.selectItem(at: s.times - 1) }
         if let n = notice { status.stringValue = n }
         else if canvas.poly != nil { status.stringValue = "點下一個轉折，按右鍵結束（⌫ 退一點、Esc 取消）" }

@@ -124,6 +124,11 @@ import AppKit
         c.keyDown(with: key(53)); check(c.poly == nil && doc.shapes.isEmpty, "Esc 取消折線")
         wave.prefix(3).forEach(click); press("方框"); check(doc.shapes.count == 1 && c.poly == nil, "換工具時自動結束折線")
         press("復原"); drag(.rect, P(300, 190), P(410, 300)); drag(.arrow, P(200, 90), P(298, 186)); check(doc.shapes.last?.pts.count == 2 && c.poly == nil, "拖曳仍是單一箭頭")
+        c.selected = nil; c.tool = .arrow; root.layoutSubtreeIfNeeded()
+        func labels(_ v: NSView) -> [NSTextField] { v.subviews.flatMap { ($0 as? NSTextField).map { [$0] } ?? labels($0) } }
+        func arrowHint() -> NSTextField? { labels(root).first { $0.stringValue.hasPrefix("箭頭：") } }
+        pump(4) { arrowHint() != nil }; root.layoutSubtreeIfNeeded()        // 前面的暫時提示要先消失
+        let hint = arrowHint(); check(hint.map { $0.frame.width >= $0.intrinsicContentSize.width - 1 } ?? false, "箭頭提示文字沒有被截掉")
         c.tool = .arrow; check(ed.window!.level == .floating, "標註視窗預設置頂")
         press("置頂"); check(ed.window!.level == .normal, "可以取消置頂"); press("置頂")
         check(Overlay.grabEsc(), "Esc 可註冊成取消鍵"); Overlay.releaseEsc()
@@ -132,7 +137,7 @@ import AppKit
         check(bs.count >= 33 && bs.allSatisfy { root.bounds.contains($0.1) }, "工具列按鈕都在視窗內")
         check(!bs.indices.contains { i in bs.indices.contains { $0 > i && bs[i].1.insetBy(dx: 1, dy: 1).intersects(bs[$0].1.insetBy(dx: 1, dy: 1)) } }, "工具列按鈕沒有重疊")
         if CommandLine.arguments.count > 3 {        // 真的顯示一下，讓外部拍下實際外觀
-            NSApp.setActivationPolicy(.accessory); ed.window!.orderFrontRegardless(); pump(3)       // 等提示文字消失再拍
+            NSApp.setActivationPolicy(.accessory); ed.window!.orderFrontRegardless(); pump(0.5)
             // 拍自己的視窗不需要螢幕錄製權限；新 SDK 移除了宣告，所以動態載入
             typealias F = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
             if let f = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage"),
