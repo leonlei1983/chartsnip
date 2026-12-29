@@ -14,7 +14,7 @@ final class Editor: NSWindowController, NSWindowDelegate {
     private var picks: [(x: CGFloat, y: Double, v: Double)]?
     private var notice: String?
     private var bTop: NSButton!
-    private var swatches: [(hex: Int, b: NSButton)] = [], bWidth: NSPopUpButton!, bDash: NSPopUpButton!, styleRow: NSStackView!
+    private var swatches: [(hex: Int, b: NSButton, off: NSImage, on: NSImage)] = [], bWidth: NSPopUpButton!, bDash: NSPopUpButton!, styleRow: NSStackView!
     private static var onTop: Bool {
         get { UserDefaults.standard.object(forKey: "onTop") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "onTop") }
@@ -84,9 +84,8 @@ final class Editor: NSWindowController, NSWindowDelegate {
         for c in Style.colors {
             let b = button(c.name, #selector(pickColor(_:)))
             b.isBordered = false; b.imagePosition = .imageOnly; b.toolTip = c.name; b.tag = c.hex
-            b.image = Editor.swatch(c.hex, on: false)
             b.widthAnchor.constraint(equalToConstant: 24).isActive = true; b.heightAnchor.constraint(equalToConstant: 24).isActive = true
-            swatches.append((c.hex, b))
+            swatches.append((c.hex, b, Editor.swatch(c.hex, on: false), Editor.swatch(c.hex, on: true)))
         }
         bWidth = popup(Style.widths.map { (String(format: "%g", $0), Style(color: 0xFFFFFF, width: $0)) }, "粗細")
         bDash = popup(Dash.allCases.map { ($0.title, Style(color: 0xFFFFFF, width: 2, dash: $0)) }, "線條樣式")
@@ -171,9 +170,9 @@ final class Editor: NSWindowController, NSWindowDelegate {
         for (k, b) in tools { let on = k == canvas.tool; b.state = on ? .on : .off; b.bezelColor = on ? .controlAccentColor : nil }
         bUndo.isEnabled = doc.canUndo; bRedo.isEnabled = doc.canRedo; bDelete.isEnabled = canvas.selected != nil
         let k = canvas.styleKind, st = canvas.style
-        for (hex, b) in swatches {
-            let on = k.hasColor && hex == st.color
-            if (b.state == .on) != on { b.state = on ? .on : .off; b.image = Editor.swatch(hex, on: on) }
+        for (hex, b, off, on) in swatches {          // 不看 b.state：點擊時系統會自己改它
+            let want = k.hasColor && hex == st.color ? on : off
+            if b.image !== want { b.image = want }
             b.isEnabled = k.hasColor
         }
         bWidth.isEnabled = k.hasLine; bDash.isEnabled = k.hasLine

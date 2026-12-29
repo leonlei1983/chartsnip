@@ -82,7 +82,12 @@ import AppKit
             let on = (200..<500).map { r.colorAt(x: $0, y: y)!.redComponent > 0.9 && r.colorAt(x: $0, y: y)!.blueComponent > 0.9 }
             return zip(on, on.dropFirst()).filter { !$0 && $1 }.count + (on[0] ? 1 : 0)
         }
-        drag(.resistance, P(300, 90), P(300, 90)); press("白"); pick("粗細", "6")
+        // 圈起來的只能是剛按下的那一顆：比對圖示內容（圈在離邊 2 點處）
+        func ringed() -> [String] { Style.colors.map { $0.name }.filter { n in
+            let i = buttons(root).first { $0.title == n }!.image!, r = NSBitmapImageRep(data: i.tiffRepresentation!)!
+            return r.colorAt(x: r.pixelsWide / 2, y: r.pixelsHigh * 2 / 24)!.alphaComponent > 0.5 } }
+        drag(.resistance, P(300, 90), P(300, 90)); check(ringed() == ["紅"], "圈出目前顏色（\(ringed())）")
+        press("藍"); check(ringed() == ["藍"], "按下的色塊馬上圈起來（\(ringed())）"); press("藍"); check(ringed() == ["藍"], "再按一次仍圈著（\(ringed())）"); press("白"); pick("粗細", "6")
         check(doc.shapes.last!.look == Style(color: 0xFFFFFF, width: 6) && px(400, 92).blueComponent > 0.9, "改選取線的顏色與粗細")
         check(runs(90) == 1, "實線是一整條")
         for d in ["虛線", "點線", "點虛線"] { pick("線條樣式", d); check(runs(90) > 8, "\(d)有間隔（\(runs(90)) 段）") }
@@ -144,6 +149,8 @@ import AppKit
                let i = unsafeBitCast(f, to: F.self)(.null, 8, UInt32(ed.window!.windowNumber), 1)?.takeRetainedValue() {
                 try? pngData(i, scale: 1)?.write(to: URL(fileURLWithPath: out + "/0-window.png"))
             } else { print("拍不到視窗") }
+            press("存檔"); pump(5) { ed.window!.attachedSheet != nil }; check(ed.window!.attachedSheet != nil, "無框視窗開得了存檔視窗")
+            if let sh = ed.window!.attachedSheet { ed.window!.endSheet(sh, returnCode: .cancel); pump(1) { ed.window!.attachedSheet == nil } }
             ed.window!.makeKey(); c.selected = nil; c.tool = .select; let vis0 = ed.window!.isVisible
             Editor.open.append(ed); c.keyDown(with: key(53)); check(vis0 && !ed.window!.isVisible && !Editor.open.contains { $0 === ed }, "Esc 關得掉無框視窗")
             doc.onChange = { [weak ed] in ed?.canvas.needsDisplay = true; ed?.refresh() }
